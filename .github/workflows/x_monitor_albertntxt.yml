@@ -1,0 +1,123 @@
+name: X Monitor @albertntxt (hourly 06:00-24:00 WIB)
+
+on:
+  schedule:
+    # Tiap jam 06:00-24:00 WIB = 23:00, 00:00-16:00, 17:00 UTC
+    - cron: "0 17,23,0-16 * * *"
+  workflow_dispatch:
+
+jobs:
+  monitor-albertntxt:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PAT }}
+
+      - name: Install & Setup Official Cloudflare WARP SOCKS5 Tunnel
+        run: |
+          echo "📥 Memasang Cloudflare WARP client resmi..."
+          export DEBIAN_FRONTEND=noninteractive
+          curl -fsSL -o /tmp/warp.deb https://pkg.cloudflareclient.com/pool/jammy/main/c/cloudflare-warp/cloudflare-warp_2024.11.309.0_amd64.deb || curl -fsSL -o /tmp/warp.deb https://pkg.cloudflareclient.com/pool/jammy/main/c/cloudflare-warp/cloudflare-warp_2024.6.497.0_amd64.deb || true
+
+          if [ -f /tmp/warp.deb ] && [ $(stat -c%s /tmp/warp.deb) -gt 1000000 ]; then
+            sudo dpkg -i /tmp/warp.deb || true
+          else
+            curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+            echo "deb [arch=amd64 signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ jammy main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+            sudo apt-get update -y -o Dir::Etc::sourcelist="sources.list.d/cloudflare-client.list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0"
+            sudo apt-get install -y --no-install-recommends cloudflare-warp
+          fi
+
+          sudo systemctl start warp-svc
+          sleep 1
+
+          warp-cli --accept-tos registration new || warp-cli --accept-tos register || true
+          warp-cli --accept-tos mode proxy || true
+          warp-cli --accept-tos proxy port 40000 || true
+          warp-cli --accept-tos connect || true
+
+          sleep 2
+          echo "✅ Status WARP:"
+          warp-cli --accept-tos status || true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache Playwright Browser
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium-v1
+
+      - name: Fast Setup Playwright & Dependencies
+        run: |
+          pip install --no-cache-dir playwright playwright-stealth requests
+          if [ ! -d ~/.cache/ms-playwright ] || [ -z "$(ls -A ~/.cache/ms-playwright 2>/dev/null)" ]; then
+            playwright install chromium
+          fi
+
+      - name: Restore X session from secret
+        env:
+          X_SESSION_JSON: ${{ secrets.X_SESSION_JSON }}
+        run: |
+          if [ -n "$X_SESSION_JSON" ]; then
+            printf '%s' "$X_SESSION_JSON" > session_x.json
+            echo "Session restored from X_SESSION_JSON secret."
+          else
+            echo "No X_SESSION_JSON secret yet — engine will log in with username/password."
+          fi
+
+      - name: Restore monitor state from secret
+        env:
+          X_MONITOR_ALBERTNTXT: ${{ secrets.X_MONITOR_ALBERTNTXT }}
+        run: |
+          if [ -n "$X_MONITOR_ALBERTNTXT" ]; then
+            printf '%s' "$X_MONITOR_ALBERTNTXT" > monitor_state.json
+            echo "Monitor state restored."
+          else
+            echo "No monitor state yet — first run will establish baseline."
+          fi
+
+      - name: Run X Monitor for @albertntxt
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          X_USERNAME: ${{ secrets.X_USERNAME }}
+          X_PASSWORD: ${{ secrets.X_PASSWORD }}
+          MONITOR_MODE: "1"
+          MONITOR_STATE_FILE: "monitor_state.json"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          xvfb-run -a python -u x_engine.py "from:albertntxt"
+
+      - name: Save X session to secret
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -f session_x.json ]; then
+            gh secret set X_SESSION_JSON < session_x.json
+            echo "Session saved to X_SESSION_JSON secret."
+            rm -f session_x.json
+          else
+            echo "No session file — nothing to save."
+          fi
+
+      - name: Save monitor state to secret
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -f monitor_state.json ]; then
+            gh secret set X_MONITOR_ALBERTNTXT < monitor_state.json
+            echo "Monitor state saved to X_MONITOR_ALBERTNTXT secret."
+            rm -f monitor_state.json
+          else
+            echo "No monitor state file — nothing to save."
+          fi
