@@ -92,6 +92,7 @@ jobs:
           X_PASSWORD: ${{ secrets.X_PASSWORD }}
           MONITOR_MODE: "1"
           MONITOR_STATE_FILE: "monitor_state.json"
+          MONITOR_OUTPUT_FILE: "monitor_albertntxt_latest.json"
           PYTHONUNBUFFERED: "1"
         run: |
           xvfb-run -a python -u x_engine.py "from:albertntxt"
@@ -120,4 +121,17 @@ jobs:
             rm -f monitor_state.json
           else
             echo "No monitor state file — nothing to save."
+          fi
+
+      - name: Commit latest monitor tweets for WhatsApp forwarding
+        if: always()
+        run: |
+          if [ -f monitor_albertntxt_latest.json ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add monitor_albertntxt_latest.json
+            git diff --cached --quiet || git commit -m "Update latest @albertntxt tweets [monitor]"
+            git push
+          else
+            echo "No monitor output file — nothing to commit."
           fi
