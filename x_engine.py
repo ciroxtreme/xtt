@@ -320,6 +320,18 @@ def login_and_search(query="Barca"):
                 print(f"[MONITOR] Tidak ada tweet baru untuk '{query}' ({len(tweet_records)} tweet dicek).")
                 return
             print(f"[MONITOR] {len(new_records)} tweet baru dari {len(tweet_records)} yang dicek.")
+            # Simpan tweet baru ke file JSON agar bisa diteruskan ke WhatsApp oleh Jolly.
+            try:
+                output_file = os.getenv("MONITOR_OUTPUT_FILE", "monitor_latest.json")
+                with open(output_file, "w") as f:
+                    json.dump({
+                        "query": query,
+                        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        "tweets": [{"user": u, "text": t} for u, t, _k in new_records],
+                    }, f, ensure_ascii=False, indent=2)
+                print(f"[MONITOR] {len(new_records)} tweet baru disimpan ke {output_file}.")
+            except Exception as e:
+                print(f"[WARN] Failed to write monitor output: {e}")
             tweet_records = new_records
 
         results = [f"👤 {u}\n💬 {t}" for u, t, _k in tweet_records[:30]]
