@@ -13,6 +13,8 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "1936436999")
 X_USERNAME = os.getenv("X_USERNAME", "")
 X_PASSWORD = os.getenv("X_PASSWORD", "")
 SESSION_FILE = "session_x.json"
+MONITOR_MODE = os.getenv("MONITOR_MODE", "") == "1"
+MONITOR_STATE_FILE = os.getenv("MONITOR_STATE_FILE", "monitor_state.json")
 
 def get_browser_proxy():
     """Cek apakah Cloudflare WARP SOCKS5 proxy aktif di port 40000 (seperti di ciro-cctv-stealth)"""
@@ -43,6 +45,25 @@ def send_telegram_photo(photo_path, caption=""):
             requests.post(url, data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption}, files={"photo": f}, timeout=25)
     except Exception as e:
         print(f"[ERR] Failed to send photo: {e}")
+
+def load_seen_keys(path):
+    """Baca state monitor (daftar kunci tweet yang sudah pernah dilihat)."""
+    try:
+        with open(path, "r") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return set(data)
+    except Exception:
+        pass
+    return set()
+
+def save_seen_keys(path, keys):
+    """Simpan state monitor (maks 60 kunci terbaru)."""
+    try:
+        with open(path, "w") as f:
+            json.dump(sorted(keys)[-60:], f)
+    except Exception as e:
+        print(f"[WARN] Failed to save monitor state: {e}")
 
 def inspect_real_x_state(page):
     """
@@ -125,7 +146,8 @@ def wait_for_x_ready(page, max_wait_sec=25):
 def login_and_search(query="Barca"):
     proxy_cfg = get_browser_proxy()
     proxy_label = "WARP SOCKS5 Tunnel (127.0.0.1:40000)" if proxy_cfg else "Direct IP"
-    send_telegram(f"🐦 [X Runner] Memulai eksekusi X Engine via {proxy_label} (Mode: Strict State Anti-Halu)...")
+    if not MONITOR_MODE:
+        send_telegram(f"🐦 [X Runner] Memulai eksekusi X Engine via {proxy_label} (Mode: Strict State Anti-Halu)...")
 
     with Stealth().use_sync(sync_playwright()) as p:
         browser_args = [
@@ -259,10 +281,14 @@ def login_and_search(query="Barca"):
                 except Exception:
                     user_info = "Unknown User"
 
-                item_key = f"{user_info}_{text_content[:40]}"
+                try:
+                    status_link = el.locator("a[href*='/status/']").first.get_attribute("href") or ""
+                except Exception:
+                    status_link = ""
+                item_key = status_link if status_link else f"{user_info}_{text_content[:40]}"
                 if item_key not in seen_tweets:
                     seen_tweets.add(item_key)
-                    tweet_records.append((user_info, text_content if text_content else "(Media/No text)"))
+                    tweet_records.append((user_info, text_content if text_content else "(Media/No text)", item_key))
 
             if len(tweet_records) >= 30:
                 break
@@ -279,10 +305,30 @@ def login_and_search(query="Barca"):
             with open(SESSION_FILE, "w") as f:
                 json.dump(cookies_now, f, indent=2)
 
-        results = [f"👤 {u}\n💬 {t}" for u, t in tweet_records[:30]]
+        # Mode monitor: hanya kirim tweet yang belum pernah dilihat.
+        # Run pertama = baseline diam-diam (tidak ada yang dikirim).
+        if MONITOR_MODE:
+            seen_before = load_seen_keys(MONITOR_STATE_FILE)
+            first_run = not os.path.exists(MONITOR_STATE_FILE)
+            new_records = [r for r in tweet_records if r[2] not in seen_before]
+            if tweet_records:
+                save_seen_keys(MONITOR_STATE_FILE, {r[2] for r in tweet_records})
+            if first_run:
+                print(f"[MONITOR] Baseline pertama: {len(tweet_records)} tweet dicatat, tidak ada yang dikirim.")
+                return
+            if not new_records:
+                print(f"[MONITOR] Tidak ada tweet baru untuk '{query}' ({len(tweet_records)} tweet dicek).")
+                return
+            print(f"[MONITOR] {len(new_records)} tweet baru dari {len(tweet_records)} yang dicek.")
+            tweet_records = new_records
+
+        results = [f"👤 {u}\n💬 {t}" for u, t, _k in tweet_records[:30]]
 
         if results:
-            header = f"🔥 Postingan Terbaru di X untuk '{query}' (Live - {len(results)} Tweet | State: {st['state']}):\n\n"
+            if MONITOR_MODE:
+                header = f"🆕 Tweet baru dari '{query}' ({len(results)} Tweet):\n\n"
+            else:
+                header = f"🔥 Postingan Terbaru di X untuk '{query}' (Live - {len(results)} Tweet | State: {st['state']}):\n\n"
             current_chunk = header
             chunk_num = 1
 
