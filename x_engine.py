@@ -30,7 +30,7 @@ def get_browser_proxy():
     return None
 
 def send_telegram(text):
-    print(f"[TELEGRAM] {text[:120]}...")
+    print(f"[TELEGRAM] {text}")
     try:
         url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
         requests.post(url, json={"chat_id": TELEGRAM_CHAT_ID, "text": text}, timeout=15)
